@@ -1,6 +1,12 @@
 # This workflow is triggered when a GitHub release is created.
 # It can also be run manually to re-publish to NuGet in case it failed for some reason.
 # You can run this workflow by navigating to https://www.github.com/ArcadeAI/arcade-dotnet/actions/workflows/publish-nuget.yml
+#
+# Publishing uses NuGet trusted publishing (OIDC): NuGet/login exchanges this
+# job's GitHub OIDC token for a one-hour API key, so no long-lived
+# NUGET_API_KEY secret is used. A nuget.org trusted publishing policy must name
+# ArcadeAI / arcade-dotnet / publish-nuget.yml, and the NUGET_USER secret must
+# hold the nuget.org username (profile name, not email) that owns the policy.
 name: Publish to NuGet
 on:
   workflow_dispatch:
@@ -10,6 +16,9 @@ jobs:
   publish:
     name: publish
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # enable GitHub OIDC token issuance for NuGet trusted publishing
 
     steps:
       - uses: actions/checkout@v4
@@ -24,11 +33,18 @@ jobs:
           --configuration Release
           --output "${{github.workspace}}/artifacts/packages"
 
+      # Request the short-lived key right before pushing: it expires after 1 hour.
+      - name: NuGet login (OIDC to temporary API key)
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        id: nuget-login
+        with:
+          user: ${{ secrets.NUGET_USER }}
+
       - name: Publish package to nuget.org
         run: dotnet nuget push
           ${{ github.workspace }}/artifacts/packages/*.nupkg
           --source https://api.nuget.org/v3/index.json
-          --api-key $NUGET_API_KEY
+          --api-key "$NUGET_API_KEY"
           --skip-duplicate
         env:
-          NUGET_API_KEY: ${{ secrets.ARCADE_NUGET_API_KEY || secrets.NUGET_API_KEY }}
+          NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
